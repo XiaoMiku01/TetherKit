@@ -52,17 +52,6 @@ struct NetworkCard: View {
                                        interface: model.status.systemInterface)
                 }
             }
-            .disabled(!interfaceReady)
-            .opacity(interfaceReady ? 1 : 0.55)
-            .overlay(alignment: .center) {
-                if !interfaceReady {
-                    Text(L(.connectBeforeConfiguring))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(Design.Spacing.small)
-                        .background(.regularMaterial, in: Capsule())
-                }
-            }
         }
     }
 
@@ -220,13 +209,19 @@ struct NetworkCard: View {
                 .frame(minWidth: 56)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(model.isBusy)
+            .disabled(model.isBusy || !interfaceReady)
 
             Button(L(.clearConfiguration)) {
                 Task { await model.clearNetworkConfiguration() }
             }
-            .disabled(model.isBusy || !model.networkState.hasAddress)
+            .disabled(model.isBusy || !interfaceReady || !model.networkState.hasAddress)
             .help(L(.clearConfigurationTooltip))
+
+            if !interfaceReady {
+                Text(L(.connectBeforeConfiguring))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
 
             Spacer()
         }
