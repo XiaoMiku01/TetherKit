@@ -36,13 +36,14 @@ struct LogCard: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 280)
+            .frame(minWidth: 260, maxWidth: 320)
 
             Spacer()
 
             Toggle(L(.logAutoScroll), isOn: $autoScroll)
                 .toggleStyle(.checkbox)
-                .font(.callout)
+                .font(.caption)
+                .controlSize(.small)
 
             Button {
                 NSPasteboard.general.clearContents()
@@ -83,14 +84,13 @@ struct LogCard: View {
             // idealHeight 必须钉死：整页外面有一层兜底 ScrollView，它测量内容
             // 用的是理想尺寸，而内嵌 ScrollView 的理想高度 = 全部日志展开的高度
             // —— 不钉住的话日志一多整页就被撑开，滚动又回来了。
-            .frame(minHeight: 90, idealHeight: 90, maxHeight: .infinity)
+            .frame(minHeight: 120, idealHeight: 120, maxHeight: .infinity)
             .background(.quaternary.opacity(0.35),
                         in: RoundedRectangle(cornerRadius: Design.Radius.control))
+            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.control))
             .onChange(of: model.filteredLogs.last?.id) { _, newValue in
                 guard autoScroll, let newValue else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo(newValue, anchor: .bottom)
-                }
+                proxy.scrollTo(newValue, anchor: .bottom)
             }
         }
     }
