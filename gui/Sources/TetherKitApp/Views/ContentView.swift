@@ -182,7 +182,7 @@ struct ContentView: View {
                     .disabled(model.isBusy)
                     .help(L(.helperVersionMismatchTooltip, mismatch.installed, mismatch.expected))
                 } else {
-                    Text(L(.helperComponentVersion, version))
+                    Text(L(.helperComponentVersion, "v" + HelperConstants.semanticVersion(of: version)))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .textSelection(.enabled)
