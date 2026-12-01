@@ -255,6 +255,11 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case interfaceLabel
     case interfaceCreating
     case connectDisabledHint
+    case dismissError
+    case errorDeviceDisconnected
+    case errorPermissionDenied
+    case errorDeviceBusy
+    case errorDeviceTimeout
 
     // MARK: - 吞吐卡（ThroughputCard.swift）
 
@@ -699,6 +704,11 @@ extension L10nKey {
         case .connectDisabledHint:
             return ("先连接一台开启了 USB 网络共享的设备",
                     "Connect a device with USB tethering switched on first")
+        case .dismissError: return ("清除错误", "Dismiss")
+        case .errorDeviceDisconnected: return ("设备连接已断开", "Device was disconnected unexpectedly")
+        case .errorPermissionDenied: return ("USB 访问被拒绝，请检查权限", "USB access denied, please check permissions")
+        case .errorDeviceBusy: return ("设备正被其他程序占用", "Device is busy or claimed by another application")
+        case .errorDeviceTimeout: return ("设备通信超时", "Device communication timed out")
 
         // MARK: 吞吐卡
 

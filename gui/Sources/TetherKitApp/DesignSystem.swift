@@ -83,6 +83,27 @@ enum Design {
         case .error: return .red
         }
     }
+
+    /// 将 C++ / libusb 底层报错映射为面向用户的友好说明。
+    static func friendlyErrorMessage(_ rawMessage: String) -> String {
+        let lower = rawMessage.lowercased()
+        if lower.contains("libusb_error_no_device")
+            || lower.contains("keep-alive failure")
+            || lower.contains("treating the link as dead")
+            || lower.contains("device not found") {
+            return L(.errorDeviceDisconnected)
+        }
+        if lower.contains("libusb_error_access") || lower.contains("permission denied") {
+            return L(.errorPermissionDenied)
+        }
+        if lower.contains("libusb_error_busy") {
+            return L(.errorDeviceBusy)
+        }
+        if lower.contains("libusb_error_timeout") || lower.contains("timed out") {
+            return L(.errorDeviceTimeout)
+        }
+        return rawMessage
+    }
 }
 
 // MARK: - 复用容器

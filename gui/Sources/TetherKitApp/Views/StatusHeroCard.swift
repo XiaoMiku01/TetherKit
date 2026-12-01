@@ -46,12 +46,21 @@ struct StatusHeroCard: View {
 
     @ViewBuilder
     private var subline: some View {
-        if model.status.runState == .failed, !model.status.fatalMessage.isEmpty {
-            Text(model.status.fatalMessage)
-                .font(.callout)
-                .foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+        if model.status.runState == .failed {
+            HStack(spacing: Design.Spacing.small) {
+                Text(Design.friendlyErrorMessage(model.status.fatalMessage))
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .help(model.status.fatalMessage)
+
+                Button(L(.dismissError)) {
+                    Task { await model.dismissError() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
         } else if !model.status.deviceDescription.isEmpty {
             Text(deviceSummary)
                 .font(.callout)

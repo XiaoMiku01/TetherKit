@@ -478,6 +478,15 @@ final class AppModel {
         }
     }
 
+    /// 清除错误状态并将界面重置回就绪/待机。
+    func dismissError() async {
+        await stopSession()
+        if status.runState == .failed {
+            status = .idle
+        }
+        await refresh()
+    }
+
     /// 下发网络配置。
     func applyNetworkConfiguration() async {
         guard !isBusy else { return }
