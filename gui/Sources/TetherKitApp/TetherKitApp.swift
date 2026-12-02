@@ -17,13 +17,27 @@ import TetherKitIPC
 ///   轮询在窗口关闭后**不**停（菜单栏靠它喂数据），只是在「窗口关着且会话
 ///   没跑」时放慢到 2 秒一次，见 AppModel.pollDelay。
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        showMainWindow(sender)
+        return true
+    }
+
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        showMainWindow(sender)
+        return true
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showMainWindow(sender)
+        return false
+    }
+
+    private func showMainWindow(_ sender: NSApplication) {
         if let window = sender.windows.first(where: { $0.identifier?.rawValue == "main" || $0.title == "TetherKit" }) {
             window.makeKeyAndOrderFront(nil)
-            sender.activate(ignoringOtherApps: true)
-            return false
+            window.orderFrontRegardless()
         }
-        return true
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 }
 
@@ -165,6 +179,7 @@ func presentMainWindow(_ model: AppModel, _ openWindow: OpenWindowAction) {
     openWindow(id: "main")
     if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" || $0.title == "TetherKit" }) {
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
-    NSApp.activate(ignoringOtherApps: true)
+    NSRunningApplication.current.activate(options: [.activateAllWindows])
 }
