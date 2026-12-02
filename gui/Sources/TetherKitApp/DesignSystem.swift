@@ -90,7 +90,8 @@ enum Design {
         if lower.contains("libusb_error_no_device")
             || lower.contains("keep-alive failure")
             || lower.contains("treating the link as dead")
-            || lower.contains("device not found") {
+            || lower.contains("device not found")
+            || lower.contains("device disconnected") {
             return L(.errorDeviceDisconnected)
         }
         if lower.contains("libusb_error_access") || lower.contains("permission denied") {
