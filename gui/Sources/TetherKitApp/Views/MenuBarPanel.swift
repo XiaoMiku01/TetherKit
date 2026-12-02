@@ -44,12 +44,19 @@ struct MenuBarPanel: View {
             case .running:
                 runningDetails
             case .failed:
-                if !status.fatalMessage.isEmpty {
-                    Text(status.fatalMessage)
+                HStack(alignment: .top, spacing: Design.Spacing.small) {
+                    Text(Design.friendlyErrorMessage(status.fatalMessage))
                         .font(.caption)
                         .foregroundStyle(.red)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
+                        .help(status.fatalMessage)
+                    Spacer()
+                    Button(L(.dismissError)) {
+                        Task { await model.dismissError() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
             default:
                 idleHint
