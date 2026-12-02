@@ -179,6 +179,7 @@ void UsbDataChannel::OnReceiveComplete(Slot& slot) noexcept {
 
   switch (transfer->status) {
     case LIBUSB_TRANSFER_COMPLETED: {
+      rx_consecutive_errors_.store(0, std::memory_order_relaxed);
       const auto received = static_cast<std::size_t>(transfer->actual_length);
       if (received > 0 && rx_ring_ != nullptr) {
         // 批量发布：整个传输里的所有帧只做一次 release store。
@@ -236,7 +237,8 @@ void UsbDataChannel::OnReceiveComplete(Slot& slot) noexcept {
       break;
 
     case LIBUSB_TRANSFER_NO_DEVICE:
-      // 设备拔了。停止重提交，让在飞计数收敛，由上层重连逻辑处理。
+      // 设备拔了。停止重提交，让在飞计数收敛，并通知上层立即拆除。
+      device_gone_.store(true, std::memory_order_release);
       should_resubmit = false;
       TETHERKIT_INFO_TR(Msg::kUsbBulkInDeviceGone);
       break;
@@ -248,10 +250,16 @@ void UsbDataChannel::OnReceiveComplete(Slot& slot) noexcept {
 
     case LIBUSB_TRANSFER_ERROR:
     case LIBUSB_TRANSFER_OVERFLOW:
-    default:
+    default: {
       rx_counters_->AddIoError();
       TETHERKIT_WARN_TR(Msg::kUsbBulkInFailed, static_cast<int>(transfer->status));
+      constexpr std::uint32_t kMaxConsecutiveRxErrors = 32;
+      if (rx_consecutive_errors_.fetch_add(1, std::memory_order_relaxed) + 1 >=
+          kMaxConsecutiveRxErrors) {
+        should_resubmit = false;
+      }
       break;
+    }
   }
 
   if (shutting_down_.load(std::memory_order_acquire)) {
@@ -262,9 +270,26 @@ void UsbDataChannel::OnReceiveComplete(Slot& slot) noexcept {
     // 官方保证：在回调里直接 resubmit 同一个 transfer 是安全的
     // （usbi_handle_transfer_completion 在调回调前已把它移出 flying list
     //  并清了 IN_FLIGHT 标志，且不持 itransfer->lock）。
-    const int rc = ::libusb_submit_transfer(slot.transfer);
+    int rc = ::libusb_submit_transfer(slot.transfer);
     if (rc == LIBUSB_SUCCESS) {
       return;  // 在飞计数保持不变：一进一出
+    }
+    if (rc == LIBUSB_ERROR_PIPE) {
+      // macOS IOKit 上部分端点错误以 TRANSFER_ERROR(status=1) 返回而非 STALL，
+      // 导致直接重提交返回 LIBUSB_ERROR_PIPE。先 ClearHalt 清管道阻塞再重试一次，
+      // 否则 RX 队列耗尽后即使连接保持「已连接」，下行也会永远停留在 0 Mbps。
+      if (const auto clear_status = device_->ClearHalt(device_->BulkInEndpoint());
+          clear_status) {
+        rc = ::libusb_submit_transfer(slot.transfer);
+        if (rc == LIBUSB_SUCCESS) {
+          return;
+        }
+      } else {
+        TETHERKIT_ERROR_TR(Msg::kUsbBulkInClearHaltFailed, clear_status.error().ToString());
+      }
+    }
+    if (rc == LIBUSB_ERROR_NO_DEVICE) {
+      device_gone_.store(true, std::memory_order_release);
     }
     TETHERKIT_WARN_TR(Msg::kUsbBulkInResubmitFailed, ::libusb_error_name(rc));
   }
@@ -290,6 +315,10 @@ Result<SendOutcome> UsbDataChannel::SendFrames(std::span<const FrameView> frames
   }
   if (shutting_down_.load(std::memory_order_acquire)) {
     return std::unexpected(Error::Generic(Tr(Msg::kUsbDataChannelShuttingDown)));
+  }
+  if (device_gone_.load(std::memory_order_acquire)) {
+    return std::unexpected(
+        Error::FromLibUsb(LIBUSB_ERROR_NO_DEVICE, Tr(Msg::kUsbSubmitBulkOutFailed)));
   }
 
   SendOutcome outcome;
@@ -364,6 +393,9 @@ Result<SendOutcome> UsbDataChannel::SendFrames(std::span<const FrameView> frames
       if (!tx_free_slots_->TryPush(slot_index)) {
         TETHERKIT_ERROR_TR(Msg::kUsbReturnTxSlotFailed, slot_index);
       }
+      if (rc == LIBUSB_ERROR_NO_DEVICE) {
+        device_gone_.store(true, std::memory_order_release);
+      }
       async_send_errors_.fetch_add(1, std::memory_order_relaxed);
       return std::unexpected(Error::FromLibUsb(rc, Tr(Msg::kUsbSubmitBulkOutFailed)));
     }
@@ -407,7 +439,10 @@ void UsbDataChannel::OnSendComplete(Slot& slot) noexcept {
       break;
 
     case LIBUSB_TRANSFER_CANCELLED:
+      break;
+
     case LIBUSB_TRANSFER_NO_DEVICE:
+      device_gone_.store(true, std::memory_order_release);
       break;
 
     default:

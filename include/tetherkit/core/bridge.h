@@ -134,6 +134,10 @@ class Bridge {
     return running_.load(std::memory_order_acquire);
   }
 
+  [[nodiscard]] bool DeviceGone() const noexcept {
+    return data_channel_->IsDeviceGone();
+  }
+
   [[nodiscard]] BridgeStats Snapshot() const;
 
   /// RX 方向的计数器。数据通道的接收回调直接写它。
