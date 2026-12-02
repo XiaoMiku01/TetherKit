@@ -184,7 +184,10 @@ final class AppModel {
     private var sessionStartedAt: Date?
     /// 上次枚举设备的时刻。用单调时钟，避免系统时间被调整时算出负的间隔。
     private var lastDeviceRefresh: ContinuousClock.Instant?
-    private var hasAutoAppliedNetwork = false
+    private var autoApplyAttempts = 0
+    private var isAutoApplying = false
+    private var suppressAutoApplyForCurrentSession = false
+    private static let maxAutoApplyAttempts = 2
     private static let autoApplyDefaultsKey = "TetherKitAutoApplyNetwork"
 
     /// 主窗口当前是否可见。只影响轮询节奏；程序坞图标策略在视图层处理。
@@ -388,18 +391,26 @@ final class AppModel {
         }
 
         if autoApplyNetwork,
-           !hasAutoAppliedNetwork,
+           !isAutoApplying,
+           !suppressAutoApplyForCurrentSession,
+           autoApplyAttempts < Self.maxAutoApplyAttempts,
+           networkConfiguration.mode != .none,
            status.runState == .running,
            !status.systemInterface.isEmpty,
            !networkState.hasAddress,
            !isBusy {
-            hasAutoAppliedNetwork = true
+            isAutoApplying = true
+            autoApplyAttempts += 1
             Task {
-                await applyNetworkConfiguration()
-                if !networkState.hasAddress {
-                    // 若 DHCP 服务端响应较慢，等待 2 秒后允许重新尝试
+                defer { isAutoApplying = false }
+                let succeeded = await applyNetworkConfiguration(isAutomatic: true)
+                if !succeeded {
+                    suppressAutoApplyForCurrentSession = true
+                } else if !networkState.hasAddress,
+                          autoApplyAttempts < Self.maxAutoApplyAttempts,
+                          !suppressAutoApplyForCurrentSession {
+                    // 若 DHCP 服务端响应较慢，等待 2 秒后允许再试一次（最多共 2 次）
                     try? await Task.sleep(for: .seconds(2))
-                    hasAutoAppliedNetwork = false
                 }
             }
         }
@@ -420,7 +431,8 @@ final class AppModel {
         }
 
         if fresh.runState != .running {
-            hasAutoAppliedNetwork = false
+            autoApplyAttempts = 0
+            suppressAutoApplyForCurrentSession = false
         }
 
         guard let previous = previousStatus,
@@ -526,22 +538,29 @@ final class AppModel {
     }
 
     /// 下发网络配置。
-    func applyNetworkConfiguration() async {
-        guard !isBusy else { return }
+    @discardableResult
+    func applyNetworkConfiguration(isAutomatic: Bool = false) async -> Bool {
+        guard !isBusy else { return false }
         let interface = status.systemInterface
         guard !interface.isEmpty else {
-            alertMessage = L(.interfaceNotReadyYet)
-            return
+            if !isAutomatic {
+                alertMessage = L(.interfaceNotReadyYet)
+            }
+            return false
         }
         if let message = NetworkValidator.validationMessage(for: networkConfiguration) {
             alertMessage = message
-            return
+            return false
+        }
+
+        if !isAutomatic {
+            suppressAutoApplyForCurrentSession = false
         }
 
         isBusy = true
         defer { isBusy = false }
 
-        await authorized { [self] authorization in
+        return await authorized { [self] authorization in
             try await client.applyNetwork(authorization: authorization, interface: interface,
                                           configuration: networkConfiguration)
             // 立刻回读一次，让界面马上反映真实生效的地址，而不用等下一个轮询周期。
@@ -558,6 +577,7 @@ final class AppModel {
         let interface = status.systemInterface
         guard !interface.isEmpty else { return }
 
+        suppressAutoApplyForCurrentSession = true
         isBusy = true
         defer { isBusy = false }
 
@@ -784,7 +804,8 @@ final class AppModel {
     ///
     /// 用户取消时**不**弹错误提示 —— 取消是正常操作，再弹一个「已取消」的框
     /// 只会烦人。
-    private func authorized(_ body: @escaping (Data) async throws -> Void) async {
+    @discardableResult
+    private func authorized(_ body: @escaping (Data) async throws -> Void) async -> Bool {
         // 第一趟：有缓存就直接用，不打扰用户。
         if let cached = cachedAuthorization {
             // withExtendedLifetime 不能接 async 闭包，所以用 defer 把令牌钉到
@@ -793,13 +814,13 @@ final class AppModel {
             defer { withExtendedLifetime(cached) {} }
             do {
                 try await body(cached.externalForm)
-                return
+                return true
             } catch let failure as HelperClient.Failure where failure.isAuthorizationProblem {
                 // 凭据过期了。丢掉缓存，往下走「重新授权 + 重试」。
                 cachedAuthorization = nil
             } catch {
                 alertMessage = error.localizedDescription
-                return
+                return false
             }
         }
 
@@ -810,10 +831,12 @@ final class AppModel {
             defer { withExtendedLifetime(token) {} }
             cachedAuthorization = token
             try await body(token.externalForm)
+            return true
         } catch AuthorizationBroker.Failure.userCancelled {
-            return
+            return false
         } catch {
             alertMessage = error.localizedDescription
+            return false
         }
     }
 }

@@ -173,14 +173,8 @@ struct NetworkCard: View {
     }
 
     private var autoApplyToggle: some View {
-        Toggle(isOn: $model.autoApplyNetwork) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L(.autoApplyNetwork))
-                Text(L(.autoApplyNetworkHelp))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
+        Toggle(L(.autoApplyNetwork), isOn: $model.autoApplyNetwork)
+            .help(L(.autoApplyNetworkHelp))
     }
 
     private var defaultRouteToggle: some View {
