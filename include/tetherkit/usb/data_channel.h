@@ -169,6 +169,9 @@ class DataChannel {
   /// 这个不变式（TSan 也会报）。
   /// 因此拆成两份各自单写的计数，由 Bridge::Snapshot() 在**读取时**合并。
   [[nodiscard]] virtual std::uint64_t AsyncSendErrors() const noexcept = 0;
+
+  /// 是否已在传输层面收到 LIBUSB_ERROR_NO_DEVICE（设备物理断开或重置）。
+  [[nodiscard]] virtual bool IsDeviceGone() const noexcept { return false; }
 };
 
 /// 基于 libusb 异步 API 的数据通道实现。
@@ -202,6 +205,10 @@ class UsbDataChannel final : public DataChannel {
 
   [[nodiscard]] std::uint64_t AsyncSendErrors() const noexcept override {
     return async_send_errors_.load(std::memory_order_relaxed);
+  }
+
+  [[nodiscard]] bool IsDeviceGone() const noexcept override {
+    return device_gone_.load(std::memory_order_acquire);
   }
 
   /// 累计因 RNDIS 消息畸形而丢弃的传输数，用于诊断设备 bug。
@@ -270,6 +277,8 @@ class UsbDataChannel final : public DataChannel {
   bool shutdown_complete_ = false;
 
   std::atomic<std::uint64_t> malformed_transfers_{0};
+  std::atomic<bool> device_gone_{false};
+  std::atomic<std::uint32_t> rx_consecutive_errors_{0};
 
   /// 等待在飞计数归零。
   std::mutex drain_mutex_;

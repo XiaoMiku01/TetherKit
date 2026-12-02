@@ -250,6 +250,12 @@ void Bridge::RunTransmitExtractor() noexcept {
 
       const auto sent = data_channel_->SendFrames(slice);
       if (!sent) {
+        if (data_channel_->IsDeviceGone()) {
+          // 设备已物理断开，静默丢弃剩余帧，避免在控制面拆除完成前以 20+ 次/秒刷屏。
+          counters_.tx.AddDroppedFull(batch->frames.size() - offset);
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          break;
+        }
         counters_.tx.AddIoError();
         // 放弃的剩余帧必须计入丢弃 —— 曾经这里只 +1 个 io_error 就 break，
         // 剩余帧不进任何计数器，统计上凭空消失。

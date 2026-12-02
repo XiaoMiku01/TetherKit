@@ -237,6 +237,12 @@ void Runtime::RunControlLoop() {
 
   while (!stop_requested_.load(std::memory_order_acquire) &&
          !fatal_error_.load(std::memory_order_acquire)) {
+    // ---- 检查数据通道是否已报告设备断开 ----
+    if (bridge_ != nullptr && bridge_->DeviceGone()) {
+      RecordFatal(Error::FromLibUsb(LIBUSB_ERROR_NO_DEVICE, Tr(Msg::kUsbBulkInDeviceGone)));
+      break;
+    }
+
     // ---- 状态机的周期性工作：保活 + 排空设备推送的消息 ----
     if (const auto status = state_machine_->Poll(); !status) {
       RecordFatal(std::move(status).error());

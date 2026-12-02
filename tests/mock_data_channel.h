@@ -101,6 +101,17 @@ class MockDataChannel final : public usb::DataChannel {
     return async_send_errors_.load(std::memory_order_relaxed);
   }
 
+  [[nodiscard]] bool IsDeviceGone() const noexcept override {
+    return device_gone_.load(std::memory_order_acquire);
+  }
+
+  void SetDeviceGone(bool gone) noexcept {
+    device_gone_.store(gone, std::memory_order_release);
+    if (gone) {
+      send_should_fail_.store(true, std::memory_order_release);
+    }
+  }
+
   /// 模拟异步完成回调里发生的错误（真实实现里来自 STALL / 传输失败）。
   void InjectAsyncSendError() noexcept {
     async_send_errors_.fetch_add(1, std::memory_order_relaxed);
@@ -205,6 +216,7 @@ class MockDataChannel final : public usb::DataChannel {
   std::atomic<bool> receiving_{false};
   std::atomic<bool> shutdown_called_{false};
   std::atomic<std::uint64_t> async_send_errors_{0};
+  std::atomic<bool> device_gone_{false};
 };
 
 }  // namespace tetherkit::testing

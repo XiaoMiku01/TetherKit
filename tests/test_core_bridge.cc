@@ -529,4 +529,24 @@ TEST_CASE("停机时不丢已在队列里的统计，且能在有流量时安全
   CHECK(channel.ShutdownCalled());
 }
 
+TEST_CASE("设备断开（DeviceGone）时立即暴露状态且丢弃出站帧不触发 io_errors 刷屏") {
+  MockDataChannel channel;
+  LoopbackLink link(LoopbackConfig{.inbound_capacity = 256, .sent_capacity = 256});
+  Bridge bridge(channel, link, TestConfig());
+  REQUIRE(bridge.Start().has_value());
+
+  CHECK_FALSE(bridge.DeviceGone());
+  channel.SetDeviceGone(true);
+  CHECK(bridge.DeviceGone());
+
+  for (const std::vector<std::byte>& frame : MakeFrames(10, 256)) {
+    REQUIRE(link.PushInbound(frame));
+  }
+
+  REQUIRE(WaitFor([&] { return bridge.Snapshot().tx.dropped_full >= 10; }));
+  CHECK(bridge.Snapshot().tx.io_errors == 0);
+
+  bridge.Stop();
+}
+
 }  // TEST_SUITE("core.bridge")
