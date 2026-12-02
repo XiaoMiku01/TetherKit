@@ -42,6 +42,7 @@ struct NetworkCard: View {
                     EmptyView()
                 }
 
+                autoApplyToggle
                 defaultRouteToggle
                 actionRow
 
@@ -49,17 +50,6 @@ struct NetworkCard: View {
                     Divider()
                     EffectiveStateView(state: model.networkState,
                                        interface: model.status.systemInterface)
-                }
-            }
-            .disabled(!interfaceReady)
-            .opacity(interfaceReady ? 1 : 0.55)
-            .overlay(alignment: .center) {
-                if !interfaceReady {
-                    Text(L(.connectBeforeConfiguring))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(Design.Spacing.small)
-                        .background(.regularMaterial, in: Capsule())
                 }
             }
         }
@@ -182,6 +172,11 @@ struct NetworkCard: View {
         .help(Self.dnsHint)
     }
 
+    private var autoApplyToggle: some View {
+        Toggle(L(.autoApplyNetwork), isOn: $model.autoApplyNetwork)
+            .help(L(.autoApplyNetworkHelp))
+    }
+
     private var defaultRouteToggle: some View {
         Toggle(isOn: $model.networkConfiguration.setDefaultRoute) {
             VStack(alignment: .leading, spacing: 1) {
@@ -208,13 +203,19 @@ struct NetworkCard: View {
                 .frame(minWidth: 56)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(model.isBusy)
+            .disabled(model.isBusy || !interfaceReady)
 
             Button(L(.clearConfiguration)) {
                 Task { await model.clearNetworkConfiguration() }
             }
-            .disabled(model.isBusy || !model.networkState.hasAddress)
+            .disabled(model.isBusy || !interfaceReady || !model.networkState.hasAddress)
             .help(L(.clearConfigurationTooltip))
+
+            if !interfaceReady {
+                Text(L(.connectBeforeConfiguring))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
 
             Spacer()
         }
