@@ -59,7 +59,7 @@ struct MenuBarPanel: View {
             actions
         }
         .padding(Design.Spacing.medium)
-        .frame(width: 280)
+        .frame(width: 300)
         // 与主窗口同理：文案来自全局查表，改语言不会让任何 @Observable 属性
         // 「看起来」变了，得靠显式 identity 强制重建。面板本身会随轮询刷新，
         // 不加这行语言也会在下一个周期跟上 —— 但从面板里改语言时，用户盯着
@@ -110,26 +110,58 @@ struct MenuBarPanel: View {
     }
 
     private var actions: some View {
-        VStack(alignment: .leading, spacing: Design.Spacing.tight) {
-            HStack {
-                Button(L(.openMainWindow)) {
-                    dismiss()
-                    presentMainWindow(model, openWindow)
+        let isRunning = status.runState == .running
+        let isTransitional = status.runState.isTransitional
+
+        return VStack(alignment: .leading, spacing: Design.Spacing.small) {
+            HStack(spacing: Design.Spacing.small) {
+                Button {
+                    Task {
+                        if isRunning {
+                            await model.stopSession()
+                        } else {
+                            await model.startSession()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: Design.Spacing.tight) {
+                        if isTransitional || model.isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: isRunning ? "stop.fill" : "play.fill")
+                        }
+                        Text(L(isRunning ? .disconnect : .connect))
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .tint(isRunning ? .red : .accentColor)
+                .disabled(model.isBusy || isTransitional || (!isRunning && model.devices.isEmpty))
 
-                Spacer()
+                Button {
+                    dismiss()
+                    presentMainWindow(model, openWindow)
+                } label: {
+                    Label(L(.openMainWindow), systemImage: "macwindow")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
 
+            HStack {
                 // 仅菜单栏模式下这块面板是唯一入口，语言开关必须在这里也够得到 ——
                 // 否则一个看不懂界面的用户，得先知道「要去 App 菜单」才能改语言，
                 // 而在这个模式下 App 菜单只有把窗口开出来才看得见。
                 languageMenu
 
+                Spacer()
+
                 Button(L(.quit)) {
                     NSApp.terminate(nil)
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             if status.runState == .running {
