@@ -69,4 +69,11 @@ import Foundation
     /// 不是整数：将来加语言时，旧 helper 收到不认识的值会原样忽略，而不是
     /// 把它当成某个碰巧存在的枚举值。
     func setLanguage(_ rawValue: String, reply: @escaping () -> Void)
+
+    /// 读取自动连接配置。**不要求授权**（只读本机配置状态）。
+    func autoConnectConfiguration(reply: @escaping (Data?, String?) -> Void)
+
+    /// 更新并持久化自动连接配置。**需要授权。**
+    func setAutoConnectConfiguration(authorization: Data, configuration: Data,
+                                     reply: @escaping (String?, Bool) -> Void)
 }

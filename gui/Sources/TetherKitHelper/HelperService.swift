@@ -20,6 +20,7 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
 
     /// 保护 session 与 notices。持有时间都极短，用普通锁足够。
     private let stateLock = NSLock()
+    private let enumerationLock = NSLock()
     private var session: TetherKitSession?
     /// startSession 正在构造 / 握手中。这段窗口里 session 还没登记，但设备
     /// **已经**被本进程打开了 —— 枚举的占用判定必须把它算进去，否则字符串
@@ -27,6 +28,21 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
     private var sessionStarting = false
     /// 尚未被 App 取走的提示。
     private var pendingNotices: [String] = []
+
+    /// 自动连接配置与状态。
+    private var autoConnectConfig: AutoConnectConfiguration
+    /// 用户手动点「断开」时记录当前在线的设备键，拔掉重插前不再自动重连。
+    private var suppressedDeviceKeys: Set<String> = []
+    /// 某台设备自动连接失败后的退避截止时间，避免坏状态高频重试。
+    private var failedBackoffUntil: [String: Date] = [:]
+    private var activeDeviceKey: String?
+    private var usbMonitor: USBAttachMonitor?
+    private var fallbackTimer: DispatchSourceTimer?
+
+    override init() {
+        self.autoConnectConfig = Self.loadAutoConnectConfig()
+        super.init()
+    }
 
     // MARK: - 不需要授权的探测接口
 
@@ -54,7 +70,7 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
             }
         }
         do {
-            let devices = try TetherKitLibrary.listDevices(readStrings: !deviceHeld)
+            let devices = try enumerateDevices(readStrings: !deviceHeld)
             respond(with: devices, reply: reply)
         } catch {
             reply(nil, error.localizedDescription)
@@ -96,7 +112,46 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
         reply()
     }
 
+    func autoConnectConfiguration(reply: @escaping (Data?, String?) -> Void) {
+        let config = stateLock.withLock { autoConnectConfig }
+        respond(with: config, reply: reply)
+    }
+
     // MARK: - 需要授权的特权接口
+
+    func setAutoConnectConfiguration(authorization: Data, configuration: Data,
+                                     reply: @escaping (String?, Bool) -> Void) {
+        guard let configuration = decode(AutoConnectConfiguration.self, from: configuration,
+                                         reply: reply),
+              authorize(authorization, reply: reply) else {
+            return
+        }
+        if let message = NetworkValidator.validationMessage(for: configuration.networkConfiguration) {
+            reply(message, false)
+            return
+        }
+
+        do {
+            try Self.saveAutoConnectConfig(configuration)
+        } catch {
+            reply(error.localizedDescription, false)
+            return
+        }
+
+        stateLock.withLock {
+            autoConnectConfig = configuration
+            if configuration.enabled {
+                suppressedDeviceKeys.removeAll()
+                failedBackoffUntil.removeAll()
+            }
+        }
+        if configuration.enabled {
+            startAutoConnectMonitor()
+        } else {
+            stopAutoConnectMonitor()
+        }
+        reply(nil, false)
+    }
 
     func startSession(authorization: Data, configuration: Data,
                       reply: @escaping (String?, Bool) -> Void) {
@@ -107,6 +162,11 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
 
         lifecycleQueue.async { [weak self] in
             guard let self else { return }
+
+            self.stateLock.withLock {
+                self.suppressedDeviceKeys.removeAll()
+                self.failedBackoffUntil.removeAll()
+            }
 
             // 已经彻底死掉（失败 / 已停）的旧会话不能挡住新的连接。
             //
@@ -121,7 +181,10 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
                     return
                 }
                 existing.stop()  // 幂等，只是保险
-                self.stateLock.withLock { self.session = nil }
+                self.stateLock.withLock {
+                    self.session = nil
+                    self.activeDeviceKey = nil
+                }
             }
 
             // 从构造到 start() 返回的整个握手期间把「设备已被持有」亮出来，
@@ -131,7 +194,12 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
             do {
                 let session = try TetherKitSession(configuration: configuration)
                 try session.start()
-                self.stateLock.withLock { self.session = session }
+                self.stateLock.withLock {
+                    self.session = session
+                    if configuration.busNumber != 0 || configuration.deviceAddress != 0 {
+                        self.activeDeviceKey = "\(configuration.vendorID):\(configuration.productID):\(configuration.busNumber).\(configuration.deviceAddress)"
+                    }
+                }
                 reply(nil, false)
             } catch {
                 reply(error.localizedDescription, false)
@@ -146,11 +214,24 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
             guard let self else { return }
             // 先把 session 从状态里摘出来再停：停机要 join 控制线程、可能耗时
             // 数百毫秒，期间不该继续对外声称「会话在运行」。
-            let session = self.stateLock.withLock { () -> TetherKitSession? in
-                defer { self.session = nil }
-                return self.session
+            let (session, previousKey) = self.stateLock.withLock { () -> (TetherKitSession?, String?) in
+                defer {
+                    self.session = nil
+                    self.activeDeviceKey = nil
+                }
+                return (self.session, self.activeDeviceKey)
             }
             session?.stop()
+
+            // 记录当前仍插着的设备，避免手动「断开」后立刻被自动连接重新拉起。
+            var suppressed = Set((try? self.enumerateDevices(readStrings: false))?.map(Self.deviceKey(for:)) ?? [])
+            if let previousKey {
+                suppressed.insert(previousKey)
+            }
+            self.stateLock.withLock {
+                self.suppressedDeviceKeys.formUnion(suppressed)
+            }
+
             self.appendNotices([L(.helperSessionStopped)])
             reply(nil, false)
         }
@@ -181,6 +262,232 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
         }
     }
 
+    // MARK: - 自动连接
+
+    func startAutoConnectMonitor() {
+        let shouldStart = stateLock.withLock {
+            autoConnectConfig.enabled && usbMonitor == nil
+        }
+        guard shouldStart else { return }
+
+        let monitor = USBAttachMonitor(
+            onAttach: { [weak self] in
+                self?.scheduleAutoConnectProbes(delaysMilliseconds: [0, 350, 1000])
+            },
+            onDetach: { [weak self] in
+                self?.handleUSBDetach()
+            })
+
+        let timer = DispatchSource.makeTimerSource(queue: lifecycleQueue)
+        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5))
+        timer.setEventHandler { [weak self] in
+            self?.attemptAutoConnect()
+        }
+
+        let installed = stateLock.withLock { () -> Bool in
+            guard autoConnectConfig.enabled, usbMonitor == nil else { return false }
+            usbMonitor = monitor
+            fallbackTimer = timer
+            return true
+        }
+        guard installed else {
+            timer.cancel()
+            return
+        }
+
+        monitor.start()
+        timer.resume()
+
+        // 启动时也立即探测一次（例如刚装完 helper 或重启时手机已经插着）。
+        scheduleAutoConnectProbes(delaysMilliseconds: [0, 500])
+    }
+
+    private func stopAutoConnectMonitor() {
+        let (monitor, timer) = stateLock.withLock { () -> (USBAttachMonitor?, DispatchSourceTimer?) in
+            defer {
+                self.usbMonitor = nil
+                self.fallbackTimer = nil
+            }
+            return (self.usbMonitor, self.fallbackTimer)
+        }
+        timer?.cancel()
+        monitor?.stop()
+    }
+
+    private func scheduleAutoConnectProbes(delaysMilliseconds: [Int]) {
+        for delay in delaysMilliseconds {
+            lifecycleQueue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+                self?.attemptAutoConnect()
+            }
+        }
+    }
+
+    private func handleUSBDetach() {
+        lifecycleQueue.async { [weak self] in
+            guard let self else { return }
+            let active = self.stateLock.withLock { () -> Bool in
+                guard let session = self.session else { return false }
+                let state = session.status().runState
+                return state == .starting || state == .running || state == .stopping
+            }
+            guard !active else { return }
+
+            let present = Set((try? self.enumerateDevices(readStrings: false))?.map(Self.deviceKey(for:)) ?? [])
+            self.stateLock.withLock {
+                self.suppressedDeviceKeys.formIntersection(present)
+                self.failedBackoffUntil = self.failedBackoffUntil.filter { present.contains($0.key) }
+            }
+        }
+    }
+
+    private func attemptAutoConnect() {
+        let config = stateLock.withLock { autoConnectConfig }
+        guard config.enabled else { return }
+
+        if let existing = withState({ $0 }) {
+            let state = existing.status().runState
+            guard state == .failed || state == .stopped else { return }
+            existing.stop()
+            stateLock.withLock {
+                self.session = nil
+                self.activeDeviceKey = nil
+            }
+        }
+
+        let devices: [DeviceDescriptor]
+        do {
+            devices = try enumerateDevices(readStrings: true)
+        } catch {
+            return
+        }
+
+        let presentKeys = Set(devices.map(Self.deviceKey(for:)))
+        let now = Date()
+        let candidate: DeviceDescriptor? = stateLock.withLock {
+            suppressedDeviceKeys.formIntersection(presentKeys)
+            failedBackoffUntil = failedBackoffUntil.filter { presentKeys.contains($0.key) && $0.value > now }
+
+            return devices.first { device in
+                let key = Self.deviceKey(for: device)
+                if suppressedDeviceKeys.contains(key) { return false }
+                if let until = failedBackoffUntil[key], until > now { return false }
+                return true
+            }
+        }
+
+        guard let device = candidate else { return }
+        let key = Self.deviceKey(for: device)
+
+        let configuration = SessionConfiguration(
+            vendorID: 0,
+            productID: 0,
+            busNumber: device.busNumber,
+            deviceAddress: device.deviceAddress,
+            mtu: config.mtu,
+            adoptDeviceMAC: config.adoptDeviceMAC)
+
+        stateLock.withLock { sessionStarting = true }
+        defer { stateLock.withLock { sessionStarting = false } }
+
+        do {
+            let newSession = try TetherKitSession(configuration: configuration)
+            try newSession.start()
+            stateLock.withLock {
+                self.session = newSession
+                self.activeDeviceKey = key
+            }
+            let message = L(.helperAutoConnectStarted, device.displayName)
+            appendNotices([message])
+            writeToStandardError(message)
+
+            let deviceName = device.displayName
+            let networkConfig = config.networkConfiguration
+            networkQueue.async { [weak self] in
+                self?.applyAutoNetwork(for: newSession,
+                                       deviceName: deviceName,
+                                       configuration: networkConfig)
+            }
+        } catch {
+            stateLock.withLock {
+                self.failedBackoffUntil[key] = Date().addingTimeInterval(3)
+            }
+            let message = L(.helperAutoConnectFailed, error.localizedDescription)
+            appendNotices([message])
+            writeToStandardError(message)
+        }
+    }
+
+    private func applyAutoNetwork(for targetSession: TetherKitSession,
+                                  deviceName: String,
+                                  configuration: NetworkConfiguration) {
+        var readyInterface: String?
+        for _ in 0..<200 {
+            let current = stateLock.withLock { self.session }
+            guard current === targetSession else { return }
+
+            let status = targetSession.status()
+            if status.runState == .running, !status.systemInterface.isEmpty {
+                readyInterface = status.systemInterface
+                break
+            }
+            if status.runState == .failed || status.runState == .stopped || status.runState == .stopping {
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+
+        guard let interface = readyInterface else { return }
+
+        do {
+            try NetworkConfigurator.apply(configuration, to: interface)
+            let message = L(.helperNetworkApplied, configuration.mode.displayName)
+            appendNotices([message])
+            writeToStandardError(message)
+
+            let state = try? NetworkConfigurator.query(interface: interface)
+            let endpoint: String
+            if let state, state.hasAddress, !state.address.isEmpty {
+                endpoint = "\(interface) · \(state.address)"
+            } else {
+                endpoint = interface
+            }
+            UserNotificationSender.send(
+                title: "TetherKit",
+                message: L(.helperConnectedNotification, deviceName, endpoint))
+        } catch {
+            let message = L(.helperAutoNetworkFailed, error.localizedDescription)
+            appendNotices([message])
+            writeToStandardError(message)
+        }
+    }
+
+    private func enumerateDevices(readStrings: Bool) throws -> [DeviceDescriptor] {
+        try enumerationLock.withLock {
+            try TetherKitLibrary.listDevices(readStrings: readStrings)
+        }
+    }
+
+    private static func deviceKey(for device: DeviceDescriptor) -> String {
+        "\(device.vendorID):\(device.productID):\(device.busNumber).\(device.deviceAddress)"
+    }
+
+    private static func loadAutoConnectConfig() -> AutoConnectConfiguration {
+        let url = URL(fileURLWithPath: HelperConstants.autoConnectConfigPath)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(AutoConnectConfiguration.self, from: data) else {
+            return .default
+        }
+        return decoded
+    }
+
+    private static func saveAutoConnectConfig(_ config: AutoConnectConfiguration) throws {
+        let url = URL(fileURLWithPath: HelperConstants.autoConnectConfigPath)
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(config)
+        try data.write(to: url, options: .atomic)
+    }
+
     // MARK: - 停机清理
 
     /// 收到 SIGTERM（`launchctl bootout`）时调用。
@@ -189,11 +496,19 @@ final class HelperService: NSObject, TetherKitHelperProtocol {
     /// 内核里。落盘登记能兜住 SIGKILL，但能优雅退出时还是该优雅退出 ——
     /// 那样连「下次启动清理」这一步都省了。
     func shutdown() {
-        let session = stateLock.withLock { () -> TetherKitSession? in
-            defer { self.session = nil }
-            return self.session
+        let (monitor, timer, activeSession) = stateLock.withLock {
+            () -> (USBAttachMonitor?, DispatchSourceTimer?, TetherKitSession?) in
+            defer {
+                self.usbMonitor = nil
+                self.fallbackTimer = nil
+                self.session = nil
+                self.activeDeviceKey = nil
+            }
+            return (self.usbMonitor, self.fallbackTimer, self.session)
         }
-        session?.stop()
+        timer?.cancel()
+        monitor?.stop()
+        activeSession?.stop()
     }
 
     // MARK: - 内部工具

@@ -49,6 +49,13 @@ die() { printf '\033[31m错误：\033[0m%s\n' "$1" >&2; exit 1; }
 if launchctl print "system/${LABEL}" >/dev/null 2>&1; then
   log "卸载已注册的旧版本"
   launchctl bootout "system/${LABEL}" 2>/dev/null || true
+  for _ in {1..50}; do
+    if ! launchctl print "system/${LABEL}" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 0.2
 fi
 
 # ------------------------------------------------------------------------------
@@ -82,7 +89,15 @@ chmod 644 "${PLIST_PATH}"
 # 注册
 # ------------------------------------------------------------------------------
 log "注册 LaunchDaemon"
-launchctl bootstrap system "${PLIST_PATH}"
+for attempt in {1..10}; do
+  if launchctl bootstrap system "${PLIST_PATH}" 2>/dev/null; then
+    break
+  fi
+  if [[ "${attempt}" -eq 10 ]]; then
+    launchctl bootstrap system "${PLIST_PATH}"
+  fi
+  sleep 0.3
+done
 
 # 声明了 MachServices 的服务是**按需**拉起的，注册完不会立刻有进程 ——
 # 这是正常的，不要以为失败了。校验方式是看服务是否已登记。

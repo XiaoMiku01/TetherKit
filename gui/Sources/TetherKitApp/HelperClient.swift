@@ -193,7 +193,27 @@ final class HelperClient {
         }
     }
 
+    func autoConnectConfiguration() async throws -> AutoConnectConfiguration {
+        try await invoke { proxy, guarded in
+            proxy.autoConnectConfiguration { data, message in
+                self.decode(AutoConnectConfiguration.self, data: data, message: message,
+                            into: guarded)
+            }
+        }
+    }
+
     // MARK: - 特权操作（需要授权凭据）
+
+    func setAutoConnectConfiguration(authorization: Data,
+                                     configuration: AutoConnectConfiguration) async throws {
+        let payload = try JSONEncoder().encode(configuration)
+        try await invokeVoid { proxy, guarded in
+            proxy.setAutoConnectConfiguration(authorization: authorization,
+                                              configuration: payload) { message, authorizationFailed in
+                Self.finish(message, authorizationFailed, guarded)
+            }
+        }
+    }
 
     func startSession(authorization: Data, configuration: SessionConfiguration) async throws {
         let payload = try JSONEncoder().encode(configuration)

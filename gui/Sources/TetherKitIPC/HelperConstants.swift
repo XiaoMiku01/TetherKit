@@ -18,6 +18,9 @@ public enum HelperConstants {
     /// LaunchDaemon 配置文件路径。
     public static let launchDaemonPlistPath = "/Library/LaunchDaemons/com.tetherkit.helper.plist"
 
+    /// 自动连接配置文件路径（root 写入，供 helper 后台按需读取）。
+    public static let autoConnectConfigPath = "/Library/Application Support/TetherKit/autoconnect.json"
+
     /// 特权操作所要求的授权权利。
     ///
     /// ★ 为什么用系统内置的 system.privilege.admin，而不是自定义权利 ★
@@ -37,7 +40,8 @@ public enum HelperConstants {
     ///   1 —— 初版
     ///   2 —— 特权方法的应答从 (String?) 改成 (String?, Bool)，区分授权失败
     ///   3 —— 新增 setLanguage，让 helper 的提示与库日志跟随界面语言
-    public static let protocolRevision = 3
+    ///   4 —— 新增 autoConnectConfiguration / setAutoConnectConfiguration
+    public static let protocolRevision = 4
 
     /// 把修订号编进版本串。
     ///

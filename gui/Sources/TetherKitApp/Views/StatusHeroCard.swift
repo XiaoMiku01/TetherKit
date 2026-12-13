@@ -24,7 +24,10 @@ struct StatusHeroCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                actionButton
+                VStack(alignment: .trailing, spacing: Design.Spacing.tight) {
+                    actionButton
+                    autoConnectToggle
+                }
             }
         }
     }
@@ -139,6 +142,20 @@ struct StatusHeroCard: View {
         // 没有设备时不让点「连接」—— 点了必然失败，不如直接说明白。
         .disabled(model.isBusy || isTransitional || (!isRunning && model.devices.isEmpty))
         .help(model.devices.isEmpty && !isRunning ? L(.connectDisabledHint) : "")
+    }
+
+    private var autoConnectToggle: some View {
+        Toggle(L(.autoConnectToggle),
+               isOn: Binding(get: { model.autoConnectConfiguration.enabled },
+                             set: { enabled in
+                                 Task { await model.setAutoConnectEnabled(enabled) }
+                             }))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .disabled(model.isBusy)
+            .help(L(.autoConnectTooltip))
     }
 }
 

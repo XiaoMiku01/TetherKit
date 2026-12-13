@@ -92,6 +92,10 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case helperOrphanCleanupFailed
     case helperSigtermReceived
     case helperReady
+    case helperAutoConnectStarted
+    case helperAutoConnectFailed
+    case helperAutoNetworkFailed
+    case helperConnectedNotification
     case installerNeedsRoot
     case installerUseTerminal
     case installerScriptMissing
@@ -255,6 +259,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case interfaceLabel
     case interfaceCreating
     case connectDisabledHint
+    case autoConnectToggle
+    case autoConnectTooltip
 
     // MARK: - 吞吐卡（ThroughputCard.swift）
 
@@ -379,6 +385,16 @@ extension L10nKey {
                     "Failed to clean up leftover virtual interfaces: %@")
         case .helperSigtermReceived: return ("收到 SIGTERM，正在停机", "Received SIGTERM; shutting down")
         case .helperReady: return ("tetherkit-helper 已就绪：%@", "tetherkit-helper ready: %@")
+        case .helperAutoConnectStarted:
+            return ("已自动连接 %@，正在应用网络配置…",
+                    "Auto-connected %@; configuring network…")
+        case .helperAutoConnectFailed:
+            return ("自动连接失败：%@", "Auto-connect failed: %@")
+        case .helperAutoNetworkFailed:
+            return ("自动配置网络失败：%@", "Auto-configuring network failed: %@")
+        case .helperConnectedNotification:
+            return ("USB 网络共享已连接：%1$@（%2$@）",
+                    "USB tethering connected: %1$@ (%2$@)")
         case .installerNeedsRoot:
             return ("错误：无法取得 root（euid=%1$ld，ruid=%2$ld）。",
                     "Error: cannot obtain root (euid=%1$ld, ruid=%2$ld).")
@@ -699,6 +715,10 @@ extension L10nKey {
         case .connectDisabledHint:
             return ("先连接一台开启了 USB 网络共享的设备",
                     "Connect a device with USB tethering switched on first")
+        case .autoConnectToggle: return ("即插即连", "Auto-connect")
+        case .autoConnectTooltip:
+            return ("插入已开启 USB 网络共享的设备时自动连接并应用网络配置（无需打开 App）",
+                    "Automatically connect and apply network configuration when a USB tethering device attaches (works even when the app is closed)")
 
         // MARK: 吞吐卡
 

@@ -70,6 +70,8 @@ let listener = NSXPCListener(machServiceName: HelperConstants.machServiceName)
 listener.delegate = delegate
 listener.resume()
 
+service.startAutoConnectMonitor()
+
 writeToStandardError(L(.helperReady, TetherKitLibrary.versionInfo.version))
 
 // 阻塞在主 runloop 上。
