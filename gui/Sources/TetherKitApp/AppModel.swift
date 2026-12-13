@@ -122,6 +122,8 @@ final class AppModel {
     var adoptDeviceMAC: Bool = true
     /// 网络配置表单。
     var networkConfiguration: NetworkConfiguration = .dhcp
+    /// 后台自动连接配置（从 helper 同步）。
+    private(set) var autoConnectConfiguration: AutoConnectConfiguration = .default
 
     /// 界面语言偏好。改它会**同时**做三件事：切 Swift 侧的文案表、把语言推给
     /// libtetherkit（否则日志卡里会混进另一种语言）、再推给 helper（它以 root
@@ -158,6 +160,7 @@ final class AppModel {
     /// 上一次的状态快照，用来做差算速率。
     private var previousStatus: SessionStatus?
     private var sessionStartedAt: Date?
+    private var hasLoadedAutoConnectConfig = false
     /// 上次枚举设备的时刻。用单调时钟，避免系统时间被调整时算出负的间隔。
     private var lastDeviceRefresh: ContinuousClock.Instant?
 
@@ -312,6 +315,7 @@ final class AppModel {
                 // 协议对不上时不再另报版本不一致：那张卡本来就是要用户去更新组件，
                 // 同一件事说两遍只会让人怀疑是两个问题。
                 helperVersionMismatch = nil
+                hasLoadedAutoConnectConfig = false
                 // 接口对不上就别继续发请求了 —— 参数与应答的形状都可能不一致。
                 return
             }
@@ -320,9 +324,19 @@ final class AppModel {
         } catch {
             helperAvailability = .missing(reason: error.localizedDescription)
             helperVersionMismatch = nil
+            hasLoadedAutoConnectConfig = false
             // 连不上就别再发后续请求了 —— 每一个都会重复同样的失败，
             // 只会把日志刷满。
             return
+        }
+
+        if !hasLoadedAutoConnectConfig,
+           let config = try? await client.autoConnectConfiguration() {
+            autoConnectConfiguration = config
+            requestedMTU = config.mtu
+            adoptDeviceMAC = config.adoptDeviceMAC
+            networkConfiguration = config.networkConfiguration
+            hasLoadedAutoConnectConfig = true
         }
 
         if environment == nil {
@@ -497,8 +511,40 @@ final class AppModel {
         await authorized { [self] authorization in
             try await client.applyNetwork(authorization: authorization, interface: interface,
                                           configuration: networkConfiguration)
+            if autoConnectConfiguration.enabled {
+                let synced = AutoConnectConfiguration(
+                    enabled: true,
+                    mtu: requestedMTU,
+                    adoptDeviceMAC: adoptDeviceMAC,
+                    networkConfiguration: networkConfiguration)
+                try? await client.setAutoConnectConfiguration(authorization: authorization,
+                                                              configuration: synced)
+                autoConnectConfiguration = synced
+            }
             // 立刻回读一次，让界面马上反映真实生效的地址，而不用等下一个轮询周期。
             networkState = (try? await client.queryNetwork(interface: interface)) ?? .empty
+        }
+    }
+
+    /// 开关「即插即连」并把当前连接/网络偏好一并写入 helper。
+    func setAutoConnectEnabled(_ enabled: Bool) async {
+        guard !isBusy else { return }
+        let networkToSave = NetworkValidator.validationMessage(for: networkConfiguration) == nil
+            ? networkConfiguration
+            : autoConnectConfiguration.networkConfiguration
+        let updated = AutoConnectConfiguration(
+            enabled: enabled,
+            mtu: requestedMTU,
+            adoptDeviceMAC: adoptDeviceMAC,
+            networkConfiguration: networkToSave)
+
+        isBusy = true
+        defer { isBusy = false }
+
+        await authorized { [self] authorization in
+            try await client.setAutoConnectConfiguration(authorization: authorization,
+                                                          configuration: updated)
+            autoConnectConfiguration = updated
         }
     }
 

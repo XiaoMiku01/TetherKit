@@ -235,6 +235,30 @@ public struct NetworkConfiguration: Codable, Hashable, Sendable {
     }
 }
 
+/// 后台自动连接配置（插入 RNDIS 设备时由 helper 自动连接并配置网络）。
+public struct AutoConnectConfiguration: Codable, Hashable, Sendable {
+    public var enabled: Bool
+    public var mtu: UInt32
+    public var adoptDeviceMAC: Bool
+    public var networkConfiguration: NetworkConfiguration
+
+    public static let `default` = AutoConnectConfiguration(
+        enabled: false,
+        mtu: 1500,
+        adoptDeviceMAC: true,
+        networkConfiguration: .dhcp)
+
+    public init(enabled: Bool = false,
+                mtu: UInt32 = 1500,
+                adoptDeviceMAC: Bool = true,
+                networkConfiguration: NetworkConfiguration = .dhcp) {
+        self.enabled = enabled
+        self.mtu = mtu
+        self.adoptDeviceMAC = adoptDeviceMAC
+        self.networkConfiguration = networkConfiguration
+    }
+}
+
 /// 网卡当前**真实生效**的状态。
 ///
 /// 刻意不复述「我们下发了什么」而是回读系统：静态模式下 DNS 能不能生效取决于

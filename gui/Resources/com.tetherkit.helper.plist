@@ -26,13 +26,18 @@
         <string>/Library/PrivilegedHelperTools/com.tetherkit.helper</string>
     </array>
 
-    <!-- 声明 Mach 服务，launchd 据此按需拉起。名字必须与
-         HelperConstants.machServiceName 完全一致。 -->
+    <!-- 声明 Mach 服务，launchd 据此按需拉起；同时开启 RunAtLoad + KeepAlive，
+         让 helper 在未打开 App 时也能监听 USB 热插拔并自动连接。 -->
     <key>MachServices</key>
     <dict>
         <key>com.tetherkit.helper</key>
         <true/>
     </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
 
     <!-- 日志。helper 自身的问题（起不来、崩溃）只能从这里看。 -->
     <key>StandardOutPath</key>

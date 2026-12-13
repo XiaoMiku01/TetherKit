@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 
 @testable import TetherKitIPC
@@ -79,5 +80,15 @@ final class HelperConstantsTests: XCTestCase {
         let text = "TetherKit 0.1.4 (C++23, macOS 13.3+)"
         XCTAssertEqual(HelperConstants.semanticVersion(of: text),
                        HelperConstants.semanticVersion(of: text))
+    }
+
+    func testAutoConnectConfigurationRoundTrip() throws {
+        let original = AutoConnectConfiguration.default
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(AutoConnectConfiguration.self, from: data)
+        XCTAssertEqual(decoded, original)
+        XCTAssertFalse(decoded.enabled)
+        XCTAssertEqual(decoded.networkConfiguration.mode, .dhcp)
+        XCTAssertFalse(decoded.networkConfiguration.setDefaultRoute)
     }
 }
