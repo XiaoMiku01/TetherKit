@@ -22,6 +22,7 @@
 // 「一次 write() 发一帧」变成两次，反而更慢。
 #pragma once
 
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -111,6 +112,7 @@ class FrameRing {
     assert(length <= max_frame_bytes_);
     StoreLength(pending_write_index_, length);
     cursor_.PublishWrite();
+    WakeReader();
   }
 
   /// 便捷入口：拷贝一整帧进队列。成功返回 true，队列满或帧超长返回 false。
@@ -192,6 +194,7 @@ class FrameRing {
     void Publish() noexcept {
       if (staged_ != 0) {
         ring_->cursor_.PublishWrite(staged_);
+        ring_->WakeReader();
         published_ += staged_;
         staged_ = 0;
       }
@@ -303,6 +306,21 @@ class FrameRing {
   // 观测
   // ---------------------------------------------------------------------------
 
+  /// 单消费者在检查队列和控制标志之前记录版本，空闲时等待版本变化。
+  [[nodiscard]] std::uint64_t Revision() const noexcept {
+    return revision_.load(std::memory_order_acquire);
+  }
+
+  void WaitForChange(std::uint64_t observed) const noexcept {
+    revision_.wait(observed, std::memory_order_acquire);
+  }
+
+  /// 每批发布只通知一次。暂停、恢复和停止也使用同一个唤醒通道。
+  void WakeReader() noexcept {
+    revision_.fetch_add(1, std::memory_order_release);
+    revision_.notify_one();
+  }
+
   [[nodiscard]] std::size_t SizeSnapshot() const noexcept { return cursor_.SizeSnapshot(); }
 
   [[nodiscard]] std::uint64_t TotalEnqueued() const noexcept { return cursor_.TotalEnqueued(); }
@@ -310,6 +328,7 @@ class FrameRing {
   [[nodiscard]] std::uint64_t TotalDequeued() const noexcept { return cursor_.TotalDequeued(); }
 
  private:
+  alignas(kCacheLineSize) std::atomic<std::uint64_t> revision_{0};
   // 两个批量会话类需要直接访问游标与槽位寻址，避免在热路径上多一层转发。
   friend class BatchWrite;
   friend class BatchRead;
