@@ -105,6 +105,30 @@ TEST_CASE("启动与停止：线程正常起停，停机时通道被关闭") {
   bridge.Stop();
 }
 
+TEST_CASE("RX 空闲后单帧即可唤醒，暂停和恢复无需额外来包") {
+  MockDataChannel channel;
+  LoopbackLink link(LoopbackConfig{.sent_capacity = 64});
+  auto config = TestConfig();
+  config.rx_spin_before_yield = 0;
+  Bridge bridge(channel, link, config);
+  REQUIRE(bridge.Start().has_value());
+
+  const auto frame = MakeFrames(1, 128);
+  for (std::uint32_t i = 0; i < 16; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const bool pause = i % 2 != 0;
+    if (pause) {
+      bridge.SetPaused(true);
+    }
+    REQUIRE(channel.InjectFromDevice(frame) == 1);
+    if (pause) {
+      bridge.SetPaused(false);
+    }
+    REQUIRE(WaitFor([&] { return link.TotalSentFrames() == i + 1; }));
+  }
+  bridge.Stop();
+}
+
 TEST_CASE("RX 方向：设备发来的帧被搬到链路上，内容完整") {
   MockDataChannel channel;
   LoopbackLink link(LoopbackConfig{.sent_capacity = 4096});
